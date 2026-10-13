@@ -33,6 +33,7 @@ private:
     enum Control { inputGain, threshold, strength, outputGain, mix, numControls };
     std::array<std::atomic<float>*, numControls> values {};
     std::array<juce::SmoothedValue<float>, numControls> ramps;
+    std::atomic<float>* mode = nullptr;
     float target(size_t index) const noexcept;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DistMirrorProcessor)
 };

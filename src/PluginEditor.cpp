@@ -49,6 +49,27 @@ DistMirrorEditor::DistMirrorEditor(DistMirrorProcessor& p)
     strengthAttachment = std::make_unique<SliderAttachment>(p.parameters, "mirrorStrength", strength);
     outputAttachment = std::make_unique<SliderAttachment>(p.parameters, "outputGain", outputGain);
     mixAttachment = std::make_unique<SliderAttachment>(p.parameters, "mix", mix);
+    for (auto* button : {&singleMode, &repeatMode})
+    {
+        surface.addAndMakeVisible(button);
+        button->setClickingTogglesState(true);
+        button->setRadioGroupId(1);
+    }
+    singleMode.setConnectedEdges(juce::Button::ConnectedOnRight);
+    repeatMode.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    singleMode.setTitle("Mirror mode: Single");
+    repeatMode.setTitle("Mirror mode: Repeat");
+    setHelp(singleMode, "Reflect once using Strength. Large excursions can remain outside the threshold.");
+    setHelp(repeatMode, "Apply Strength once, then reflect at 1x until within +/-threshold, before Mix and Output Gain.");
+    modeAttachment = std::make_unique<juce::ParameterAttachment>(
+        *p.parameters.getParameter("mode"), [this](float value)
+        {
+            singleMode.setToggleState(value < 0.5f, juce::dontSendNotification);
+            repeatMode.setToggleState(value >= 0.5f, juce::dontSendNotification);
+        });
+    singleMode.onClick = [this] { modeAttachment->setValueAsCompleteGesture(0.0f); };
+    repeatMode.onClick = [this] { modeAttachment->setValueAsCompleteGesture(1.0f); };
+    modeAttachment->sendInitialUpdate();
     for (auto* slider : {&inputGain, &strength, &outputGain})
         slider->textFromValueFunction = [](double v) { return juce::String(v, 2) + " x"; };
     mix.textFromValueFunction = [](double v) { return juce::String(v, 1) + " %"; };
@@ -96,6 +117,8 @@ void DistMirrorEditor::resized()
     strength.setBounds(336, 112, 112, 142);
     outputGain.setBounds(492, 112, 112, 142);
     mix.setBounds(644, 112, 112, 142);
+    singleMode.setBounds(234, 260, 80, 24);
+    repeatMode.setBounds(314, 260, 80, 24);
     helpMark.setBounds(748, 306, 16, 18);
     contextHelpLabel.setBounds(20, 306, 718, 18);
 }
@@ -171,8 +194,6 @@ void DistMirrorEditor::paint(juce::Graphics& g)
     g.setFont(monoFont(7.5f));
     g.setColour(juce::Colour(col::dim));
     g.drawText("0 - 8x", 24, 262, 112, 18, juce::Justification::centred);
-    g.drawText("-60 - 0 dBFS", 180, 262, 112, 18, juce::Justification::centred);
-    g.drawText("clip / reflect", 336, 262, 112, 18, juce::Justification::centred);
     g.drawText("0 - 8x", 492, 262, 112, 18, juce::Justification::centred);
     g.drawText("dry / wet", 644, 262, 112, 18, juce::Justification::centred);
 }

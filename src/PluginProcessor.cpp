@@ -14,6 +14,7 @@ DistMirrorProcessor::DistMirrorProcessor()
 {
     for (size_t i = 0; i < values.size(); ++i)
         values[i] = parameters.getRawParameterValue(ids[i]);
+    mode = parameters.getRawParameterValue("mode");
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout DistMirrorProcessor::makeParameters()
@@ -34,6 +35,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout DistMirrorProcessor::makePar
     layout.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"mix", 1}, "Mix",
         juce::NormalisableRange<float>{0.0f, 100.0f, 0.01f}, 100.0f,
         juce::AudioParameterFloatAttributes().withLabel("%")));
+    layout.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"mode", 2}, "Mode",
+        juce::StringArray{"Single", "Repeat"}, 0));
     return layout;
 }
 
@@ -73,6 +76,7 @@ void DistMirrorProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
     auto input = getBusBuffer(buffer, true, 0);
     auto output = getBusBuffer(buffer, false, 0);
     for (size_t i = 0; i < ramps.size(); ++i) ramps[i].setTargetValue(target(i));
+    const bool repeat = mode->load() >= 0.5f;
     for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
     {
         std::array<float, numControls> controls;
@@ -82,7 +86,9 @@ void DistMirrorProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::M
         const float right = input.getSample(input.getNumChannels() == 1 ? 0 : 1, sample);
         const auto apply = [&](float dry)
         {
-            const float wet = mirror::process(dry * controls[inputGain], controls[threshold], controls[strength]);
+            const float driven = dry * controls[inputGain];
+            const float wet = repeat ? mirror::processRepeated(driven, controls[threshold], controls[strength])
+                                     : mirror::process(driven, controls[threshold], controls[strength]);
             return (dry * (1.0f - controls[mix]) + wet * controls[mix]) * controls[outputGain];
         };
         const float outLeft = apply(left), outRight = apply(right);
@@ -100,6 +106,16 @@ void DistMirrorProcessor::setStateInformation(const void* data, int size)
 {
     if (auto xml = getXmlFromBinary(data, size))
         if (xml->hasTagName(parameters.state.getType()))
-            parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        {
+            auto state = juce::ValueTree::fromXml(*xml);
+            if (!state.getChildWithProperty("id", "mode").isValid())
+            {
+                juce::ValueTree legacyMode("PARAM");
+                legacyMode.setProperty("id", "mode", nullptr);
+                legacyMode.setProperty("value", 0.0f, nullptr);
+                state.addChild(legacyMode, -1, nullptr);
+            }
+            parameters.replaceState(state);
+        }
 }
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new DistMirrorProcessor(); }

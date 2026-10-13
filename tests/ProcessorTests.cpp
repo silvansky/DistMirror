@@ -25,10 +25,11 @@ void layout(DistMirrorProcessor& p, int in, int out)
     buses.outputBuses.set(0, juce::AudioChannelSet::canonicalChannelSet(out));
     require(p.setBusesLayout(buses), "Mono/stereo layouts supported");
 }
-void checkSignal(int in, int out, float mix, float outputGain)
+void checkSignal(int in, int out, float mix, float outputGain, int mode)
 {
     DistMirrorProcessor p;
     layout(p, in, out);
+    set(p, "mode", static_cast<float>(mode));
     set(p, "inputGain", 2);
     set(p, "threshold", -6);
     set(p, "mirrorStrength", 1);
@@ -39,13 +40,14 @@ void checkSignal(int in, int out, float mix, float outputGain)
     block.clear();
     for (int i = 0; i < 16; ++i)
     {
-        block.setSample(0, i, 0.75f);
+        block.setSample(0, i, 1.25f);
         if (in == 2) block.setSample(1, i, -0.1f);
     }
     juce::MidiBuffer midi;
     p.processBlock(block, midi);
     const float t = std::pow(10.0f, -6.0f / 20.0f);
-    const float left = (0.75f * (1 - mix / 100) + (2 * t - 1.5f) * mix / 100) * outputGain;
+    const float wetLeft = mode == 0 ? 2 * t - 2.5f : 2.5f - 4 * t;
+    const float left = (1.25f * (1 - mix / 100) + wetLeft * mix / 100) * outputGain;
     const float right = in == 1 ? left : (-0.1f * (1 - mix / 100) - 0.2f * mix / 100) * outputGain;
     for (int i = 0; i < 16; ++i)
     {
@@ -53,10 +55,11 @@ void checkSignal(int in, int out, float mix, float outputGain)
         if (out == 2) near(block.getSample(1, i), right, "Gain/mix/routing right");
     }
 }
-std::vector<float> render(int blockSize, int in, int out)
+std::vector<float> render(int blockSize, int in, int out, int mode)
 {
     DistMirrorProcessor p;
     layout(p, in, out);
+    set(p, "mode", static_cast<float>(mode));
     p.prepareToPlay(48000, blockSize);
     std::vector<float> result;
     juce::MidiBuffer midi;
@@ -64,6 +67,7 @@ std::vector<float> render(int blockSize, int in, int out)
     {
         if (segment == 1)
         {
+            set(p, "mode", static_cast<float>(1 - mode));
             set(p, "inputGain", 7); set(p, "threshold", -20);
             set(p, "mirrorStrength", 2); set(p, "outputGain", 0.7f); set(p, "mix", 37);
         }
@@ -92,8 +96,10 @@ int main()
         for (int out : {1, 2})
         {
             for (float mix : {0.0f, 37.0f, 100.0f})
-                for (float gain : {0.0f, 1.5f, 8.0f}) checkSignal(in, out, mix, gain);
-            require(render(1, in, out) == render(127, in, out), "Automation independent of block size");
+                for (float gain : {0.0f, 1.5f, 8.0f})
+                    for (int mode : {0, 1}) checkSignal(in, out, mix, gain, mode);
+            for (int mode : {0, 1})
+                require(render(1, in, out, mode) == render(127, in, out, mode), "Automation independent of block size");
         }
     DistMirrorProcessor p;
     require(p.getBusCount(true) == 1 && p.getBusCount(false) == 1, "No sidechain bus");
@@ -105,9 +111,9 @@ int main()
     require(!p.isBusesLayoutSupported(buses), "Reject disabled main input");
     buses.inputBuses.set(0, juce::AudioChannelSet::create5point1());
     require(!p.isBusesLayoutSupported(buses), "Reject surround");
-    constexpr std::array<const char*, 5> ids {"inputGain", "threshold", "mirrorStrength", "outputGain", "mix"};
-    constexpr std::array<float, 5> defaults {2, -6, 1, 1, 100};
-    require(p.getParameters().size() == 5, "Exactly five parameters");
+    constexpr std::array<const char*, 6> ids {"inputGain", "threshold", "mirrorStrength", "outputGain", "mix", "mode"};
+    constexpr std::array<float, 6> defaults {2, -6, 1, 1, 100, 0};
+    require(p.getParameters().size() == 6, "Exactly six parameters");
     for (size_t i = 0; i < ids.size(); ++i)
         near(p.parameters.getRawParameterValue(ids[i])->load(), defaults[i], "Parameter default");
     require(std::abs(p.getTailLengthSeconds()) < 1.0e-9 && p.getLatencySamples() == 0, "No tail or latency");
@@ -126,6 +132,7 @@ int main()
         require(block.getSample(0, i) <= block.getSample(0, i - 1), "Smooth monotonic gain");
     set(p, "inputGain", 8); set(p, "threshold", -32.5f);
     set(p, "mirrorStrength", 0); set(p, "outputGain", 8); set(p, "mix", 37);
+    set(p, "mode", 1);
     juce::MemoryBlock state;
     p.getStateInformation(state);
     DistMirrorProcessor restored;
@@ -139,5 +146,11 @@ int main()
     juce::AudioProcessor::copyXmlToBinary(foreign, state);
     restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     near(restored.parameters.getRawParameterValue("inputGain")->load(), 8, "Ignore foreign state");
+    auto legacy = p.parameters.copyState();
+    legacy.removeChild(legacy.getChildWithProperty("id", "mode"), nullptr);
+    juce::AudioProcessor::copyXmlToBinary(*legacy.createXml(), state);
+    restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    near(restored.parameters.getRawParameterValue("mode")->load(), 0, "Old state must restore Single even over Repeat");
+    near(restored.parameters.getRawParameterValue("outputGain")->load(), 8, "Old state preserves other controls");
     std::cout << "Processor tests passed\n";
 }

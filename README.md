@@ -15,6 +15,7 @@ bus and no sidechain.
 | Mirror Strength | 0-2x | 1x |
 | Output Gain | 0-8x | 1x |
 | Mix | 0-100% wet | 100% |
+| Mode | Single / Repeat | Single |
 
 Threshold applies after Input Gain. For driven sample `x`, linear threshold `T`,
 and mirror strength `m`, the transform is:
@@ -28,9 +29,22 @@ otherwise: y = x
 Strength 0 is a hard clipper. Strength 1 reflects excursions at the threshold;
 strength 2 doubles the reflected excursion. For example, with `T = 0.5`, an input
 of `0.75` becomes `0.25` at strength 1, while `1.5` becomes `-0.5`. Negative inputs
-produce the opposite output. Reflection happens once; it is not repeated folding.
-There is no final limiter or normalization, so large excursions can exceed +/-1.
-Processing runs at the host sample rate without oversampling.
+produce the opposite output.
+
+**Single** preserves the original behavior: one reflection, with large excursions
+allowed to remain outside the threshold. **Repeat** applies the selected strength
+on the first reflection, then uses 1x reflections until the wet sample is within
+`[-T, T]`. Subsequent reflections use 1x because repeatedly applying a strength
+above 1x can diverge. A triangle-wave remainder computes those reflections
+without an audio-thread loop.
+
+For example, with `T = 0.5` and strength 1, `2.25` first becomes `-1.25`, then
+`0.25` in Repeat mode. An input of `1.25` needs only one reflection to become
+`-0.25`: at strength 1 a second reflection is needed only beyond `3*T`.
+
+The Repeat bound applies before Mix and Output Gain. There is no final limiter or
+normalization; the final output can exceed +/-1 in either mode. Processing runs
+at the host sample rate without oversampling.
 
 Signal flow:
 
@@ -45,8 +59,10 @@ Stereo channels are processed independently. Mono-to-stereo duplicates the mono
 result; stereo-to-mono averages the two processed channels. Mono-to-mono and
 stereo-to-stereo are also supported. The effect has zero latency and no tail.
 
-All five parameters are automatable and saved in plugin state. Changes ramp over
-10 ms, with threshold smoothed in linear amplitude. Processing uses bounded work
+All six parameters are automatable and saved in plugin state. Existing states
+without Mode restore Single. The five continuous controls ramp over 10 ms, with
+threshold smoothed in linear amplitude. Mode changes take effect at the next
+processing block, without a crossfade. Processing uses bounded work
 per sample with no audio-thread allocation, locks, or I/O. The editor supports
 resizing, typed values, double-click reset, shift-drag fine adjustment, and
 contextual footer help. Hover `?` for sample rate, block size, version, and build
@@ -82,10 +98,10 @@ Unavailable input channels are silent. It has no file player.
 
 ## Verify
 
-Engine tests cover threshold boundaries, clipping, reflection, symmetry, and
-large excursions. Processor tests cover defaults, mixing, bus layouts, automation,
+Engine tests cover threshold boundaries, clipping, single/repeated reflection,
+symmetry, large excursions, and equivalence to iterative folding. Processor tests cover defaults, mixing, bus layouts, automation,
 block-size independence, and saved state. The macOS AU smoke test loads the actual
-bundle and renders all four supported layouts without installing it. It needs
+bundle and renders both modes in all four supported layouts without installing it. It needs
 access to macOS audio-component services.
 
 ```sh
@@ -95,6 +111,7 @@ clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
 cmake --build build --target DistMirrorShot --parallel 6
 ./build/DistMirrorShot docs/preview.png
 ./build/DistMirrorShot /tmp/DistMirror-mono.png mono
+./build/DistMirrorShot /tmp/DistMirror-repeat.png repeat
 ./build/DistMirror_Standalone_artefacts/Release/DistMirror.app/Contents/MacOS/DistMirror --smoke-test
 ```
 

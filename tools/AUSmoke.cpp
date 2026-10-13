@@ -22,7 +22,7 @@ OSStatus input(void*, AudioUnitRenderActionFlags*, const AudioTimeStamp* time,
     for (UInt32 c = 0; c < buffers->mNumberBuffers; ++c)
         if (auto* data = static_cast<float*>(buffers->mBuffers[c].mData))
             for (UInt32 i = 0; i < count; ++i)
-                data[i] = static_cast<float>(0.4 * std::sin((time->mSampleTime + i) * 0.05 * (1 + bus + c)));
+                data[i] = static_cast<float>(1.4 * std::sin((time->mSampleTime + i) * 0.05 * (1 + bus + c)));
     return noErr;
 }
 }
@@ -68,14 +68,32 @@ int main(int argc, char** argv)
             UInt32 size = 0;
             check(AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global,
                   0, &size, nullptr), "Parameter list");
-            std::array<AudioUnitParameterID, 5> ids {};
+            std::array<AudioUnitParameterID, 6> ids {};
             if (size != sizeof(ids))
             {
-                std::fputs("Expected five AU parameters\n", stderr);
+                std::fputs("Expected six AU parameters\n", stderr);
                 return 6;
             }
             check(AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global,
                   0, ids.data(), &size), "Read parameter IDs");
+            AudioUnitParameterID modeId = 0;
+            bool foundMode = false;
+            for (auto id : ids)
+            {
+                AudioUnitParameterInfo info {};
+                UInt32 infoSize = sizeof(info);
+                check(AudioUnitGetProperty(unit, kAudioUnitProperty_ParameterInfo, kAudioUnitScope_Global,
+                      id, &info, &infoSize), "Read parameter info");
+                if (std::strcmp(info.name, "Mode") == 0)
+                {
+                    modeId = id;
+                    foundMode = true;
+                    if (info.defaultValue != 0) return 6;
+                }
+                if ((info.flags & kAudioUnitParameterFlag_CFNameRelease) && info.cfNameString)
+                    CFRelease(info.cfNameString);
+            }
+            if (!foundMode) return 6;
             std::array<std::array<float, 128>, 2> samples {};
             struct Buffers { UInt32 count; AudioBuffer buffers[2]; } buffers {output, {}};
             for (UInt32 c = 0; c < output; ++c)
@@ -83,6 +101,8 @@ int main(int argc, char** argv)
             double energy = 0;
             for (int block = 0; block < 32; ++block)
             {
+                if (block == 16)
+                    check(AudioUnitSetParameter(unit, modeId, kAudioUnitScope_Global, 0, 1, 0), "Select Repeat");
                 AudioTimeStamp time {};
                 time.mSampleTime = block * 128;
                 time.mFlags = kAudioTimeStampSampleTimeValid;
@@ -93,6 +113,7 @@ int main(int argc, char** argv)
                     for (float sample : samples[c])
                     {
                         if (!std::isfinite(sample)) return 7;
+                        if (block >= 16 && std::abs(sample) > 0.501188f) return 9;
                         energy += sample * sample;
                     }
             }

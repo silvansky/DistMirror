@@ -12,6 +12,8 @@ int main(int argc, char** argv)
         layout.outputBuses.set(0, juce::AudioChannelSet::mono());
         processor.setBusesLayout(layout);
     }
+    if (argc > 2 && juce::String(argv[2]) == "repeat")
+        processor.parameters.getParameter("mode")->setValueNotifyingHost(1.0f);
     processor.setRateAndBufferSizeDetails(48000, 512);
     processor.prepareToPlay(48000, 512);
     std::unique_ptr<juce::AudioProcessorEditor> editor(processor.createEditor());

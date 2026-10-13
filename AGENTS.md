@@ -3,10 +3,13 @@
 DistMirror is a C++20 JUCE effect for VST3, AU on macOS, and a custom standalone.
 Read README.md for signal flow, controls, and build commands.
 
-- `src/MirrorEngine.h` is JUCE-independent and implements one symmetric reflection.
-  Do not add repeated folding, normalization, or output clipping.
-- `src/PluginProcessor.*` owns the five parameters, 10 ms smoothing, mono/stereo
-  routing, and state. Keep parameter IDs and state compatibility stable.
+- `src/MirrorEngine.h` is JUCE-independent. Single performs one reflection; Repeat
+  applies strength once, then unity reflections until within +/-threshold using
+  a bounded triangle-wave remainder. Do not repeatedly apply strength above 1x.
+  No normalization or final output clipping.
+- `src/PluginProcessor.*` owns six parameters, 10 ms continuous-control smoothing, mono/stereo
+  routing, and state. Keep parameter IDs and state compatibility stable. Mode is
+  discrete, defaults to Single, and uses version hint 2. Old states restore Single.
 - Input gain drives only the wet path. Dry is original input; output gain follows
   the linear blend. Stereo channels are independent; mono output averages the
   processed channels. There is no sidechain, latency, or tail.

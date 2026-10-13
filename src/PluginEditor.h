@@ -34,10 +34,12 @@ private:
     VarispeedLookAndFeel look;
     juce::Component surface;
     FineSlider inputGain, threshold, strength, outputGain, mix;
+    juce::TextButton singleMode {"Single"}, repeatMode {"Repeat"};
     juce::Label helpMark, contextHelpLabel;
     juce::Component::SafePointer<juce::Component> hoveredHelp;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     std::unique_ptr<SliderAttachment> inputAttachment, thresholdAttachment, strengthAttachment,
                                       outputAttachment, mixAttachment;
+    std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DistMirrorEditor)
 };
