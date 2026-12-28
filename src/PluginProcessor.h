@@ -1,4 +1,5 @@
 #pragma once
+#include "../libs/PluginKit/diagnostics/Trace.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "MirrorEngine.h"
 #include <array>
@@ -29,6 +30,7 @@ public:
     juce::AudioProcessorValueTreeState parameters;
 
 private:
+    KIT_TRACE_MEMBER("DistMirror mode")
     static juce::AudioProcessorValueTreeState::ParameterLayout makeParameters();
     enum Control { inputGain, threshold, strength, outputGain, mix, numControls };
     std::array<std::atomic<float>*, numControls> values {};

@@ -25,6 +25,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - name: Version
         id: ver
@@ -33,8 +35,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
-          v=$(sed -n 's/^project(DistMirror VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
-          test -n "$v"
+          v=$(sed -n 's/^project(DistMirror VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           if [[ "$REF_TYPE" == tag && "$TAG" != "v$v" ]]; then
             echo "Tag $TAG does not match project version $v" >&2
             exit 1
@@ -46,7 +48,7 @@ jobs:
         run: >
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_SYSROOT=macosx
           -DBUILD_TESTING=ON
 
       - name: Configure (Windows)
@@ -56,8 +58,26 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Build offscreen renderer
+        run: cmake --build build --config Release --target DistMirrorShot --parallel 4
+
+      - name: Verify processor and editor
+        shell: bash
+        run: >
+          python3 libs/PluginKit/scripts/check.py DistMirror contract engine processor standalone --size 780 330
+          --scenario "repeat --param mode=1 --hover 756,315"
+          --scenario "limits --param threshold=-60 --param mirrorStrength=2"
+          --scenario "mono --layout mono"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: checks-${{ matrix.name }}
+          path: |
+            build/shots/*.png
+            build/Testing/Temporary/*.log
+            build/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -72,7 +92,9 @@ jobs:
             "build/DistMirror_Standalone_artefacts/Release/DistMirror.app:Standalone"; do
             src="${pair%:*}"
             label="${pair##*:}"
-            lipo "$src/Contents/MacOS/DistMirror" -verify_arch arm64 x86_64
+            test "$(plutil -extract CFBundleShortVersionString raw -o - "$src/Contents/Info.plist")" = "$V"
+            lipo "$src/Contents/MacOS/DistMirror" -verify_arch arm64
+            lipo "$src/Contents/MacOS/DistMirror" -verify_arch x86_64
             codesign --force --deep --sign - --timestamp=none "$src"
             codesign --verify --deep --strict "$src"
             ditto -c -k --sequesterRsrc --keepParent \
@@ -86,10 +108,39 @@ jobs:
           V: ${{ steps.ver.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $files = @("build/DistMirror_Standalone_artefacts/Release/DistMirror.exe",
+                     "build/DistMirror_artefacts/Release/VST3/DistMirror.vst3/Contents/x86_64-win/DistMirror.vst3")
+          foreach ($file in $files) {
+            $version = (Get-Item $file).VersionInfo
+            $actual = "$($version.FileMajorPart).$($version.FileMinorPart).$($version.FileBuildPart)"
+            if ($actual -ne $env:V) { throw "Version $actual in $file, expected $env:V" }
+            $bytes = [IO.File]::ReadAllBytes((Resolve-Path $file))
+            $pe = [BitConverter]::ToInt32($bytes, 60)
+            if ([BitConverter]::ToUInt16($bytes, $pe + 4) -ne 0x8664) { throw "Expected x64 $file" }
+          }
           Compress-Archive -Path "build/DistMirror_artefacts/Release/VST3/DistMirror.vst3" `
             -DestinationPath "artifacts/DistMirror-$env:V-Windows-VST3.zip"
           Compress-Archive -Path "build/DistMirror_Standalone_artefacts/Release/DistMirror.exe" `
             -DestinationPath "artifacts/DistMirror-$env:V-Windows-Standalone.zip"
+
+      - name: Check archive contents
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, zipfile
+          archives = list(pathlib.Path("artifacts").glob("*.zip"))
+          expected = 3 if sys.platform == "darwin" else 2
+          if len(archives) != expected:
+              sys.exit("Unexpected archive count")
+          for path in archives:
+              fmt = path.stem.split("-")[-1]
+              suffix = {"VST3": ".vst3", "Standalone": ".exe", "AU": ".component"}[fmt]
+              if sys.platform == "darwin":
+                  suffix = (".app" if fmt == "Standalone" else suffix) + "/Contents/MacOS/DistMirror"
+              with zipfile.ZipFile(path) as archive:
+                  if archive.testzip() or not any(n.endswith("DistMirror" + suffix) for n in archive.namelist()):
+                      sys.exit(f"Invalid archive {path}")
+          PY
 
       - uses: actions/upload-artifact@v7
         with:
@@ -116,9 +167,18 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPO" --verify-tag --draft \
-                 --title "DistMirror ${TAG#v}" --generate-notes \
-                 --notes "macOS: universal (Apple Silicon and Intel) AU, VST3, and standalone. Windows: x64 VST3 and standalone. macOS bundles are ad-hoc signed, without Developer ID notarization."
+          for fmt in macOS-{AU,VST3,Standalone} Windows-{Standalone,VST3}; do
+            test -s "dist/DistMirror-${TAG#v}-$fmt.zip"
+          done
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)" = true
+          else
+            gh release create "$TAG" --repo "$REPO" --verify-tag --draft \
+              --title "DistMirror ${TAG#v}" --generate-notes \
+              --notes "Universal macOS bundles are ad-hoc signed without notarization. Windows builds target x64."
+          fi
           gh release upload "$TAG" --repo "$REPO" dist/*.zip --clobber
+          gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' | sort > uploaded
+          (cd dist && ls -1 *.zip | sort) > expected
+          diff -u expected uploaded
           gh release edit "$TAG" --repo "$REPO" --draft=false --latest

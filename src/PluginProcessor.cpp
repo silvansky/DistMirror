@@ -71,6 +71,7 @@ void DistMirrorProcessor::reset()
 
 void DistMirrorProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
+    KIT_TRACE_BLOCK(buffer.getNumSamples(), mode->load(std::memory_order_relaxed));
     juce::ScopedNoDenormals noDenormals;
     midi.clear();
     auto input = getBusBuffer(buffer, true, 0);

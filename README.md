@@ -74,6 +74,7 @@ Requires CMake 3.22+, C++20, and a JUCE-supported toolchain. JUCE is pinned to
 commit `501c07674e1ad693085a7e7c398f205c2677f5da` (8.0.12) and fetched by CMake:
 
 ```sh
+git submodule update --init --recursive
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release --parallel 6
 ctest --test-dir build -C Release --output-on-failure
@@ -124,3 +125,27 @@ separate AU, VST3, and standalone ZIPs after successful checks.
 MIT; see [LICENSE.txt](LICENSE.txt). The LookAndFeel and project scaffolding are
 adapted from DistInterleave, whose LookAndFeel originated in VarispeedDelay under
 its MIT option. JUCE and its bundled dependencies retain their own licenses.
+
+## Reproducing the checks
+
+Initialize [PluginKit](https://github.com/silvansky/PluginKit) and any other
+submodules with `git submodule update --init --recursive` before configuring.
+After a Release build with `BUILD_TESTING=ON`, run these commands from the root.
+
+```sh
+ctest --test-dir build -C Release --output-on-failure --no-tests=error
+cmake --build build --config Release --target DistMirrorShot
+build/DistMirrorShot --list
+build/DistMirrorShot --out build/editor.png --scale 1 --param mode=1 --hover 756,315
+```
+
+With a multi-config generator look in `build/Release/` for the renderer.
+See the [Shot options](https://github.com/silvansky/PluginKit#integration)
+for WAV input, bus layouts, parameter overrides and hover coordinates.
+On macOS CTest loads the built AU directly. To install it separately, run
+`./install-au.sh` for the current user or `./install-au.sh --system` for all users.
+The script backs up an existing component and runs `auval`.
+
+The workflow checks Release builds and archives on pull requests, main and
+manual runs. A matching version tag enables publication after the workflow
+verifies the draft release assets. macOS signing is ad hoc without notarization.
