@@ -116,7 +116,9 @@ cmake --build build --config Release --target DistMirrorShot
 python3 libs/PluginKit/scripts/check.py DistMirror contract engine processor standalone --size 780 330 --scenario "repeat --param mode=1 --hover 756,315" --scenario "limits --param threshold=-60 --param mirrorStrength=2" --scenario "mono --layout mono"
 ```
 
-Review `build/shots/` and report skipped AU checks (exit 77). The allocation
-counter covers C++ new and aligned new on the processing thread. Review direct
-C allocations, frees, locks, I/O and long copies separately. Debug tracing uses
+Review `build/shots/` and report skipped AU checks (exit 77). The contract
+test checks ordinary and aligned C++ new/delete on the processing thread.
+On macOS it also checks malloc, calloc, realloc and free via a test-only library.
+Check locks, I/O and long copies separately. Shot supports standalone
+`--check-timers` on macOS and Windows. The check script verifies timer delivery. Debug tracing uses
 a bounded audio queue drained by the message thread. Release omits the trace.
