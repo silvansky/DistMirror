@@ -1,4 +1,10 @@
-# Working on DistMirror
+# DistMirror
+
+VarispeedDelay sets the development, design and UX standards. When the sibling
+checkout is available, consult `../VarispeedDelay/AGENTS.md` for engineering
+conventions and `../VarispeedDelay/STYLE.md` before changing controls.
+
+## Architecture and behaviour
 
 DistMirror is a C++20 JUCE effect for VST3, AU on macOS, and a custom standalone.
 Read README.md for signal flow, controls, and build commands.
@@ -13,14 +19,80 @@ Read README.md for signal flow, controls, and build commands.
 - Input gain drives only the wet path. Dry is original input; output gain follows
   the linear blend. Stereo channels are independent; mono output averages the
   processed channels. There is no sidechain, latency, or tail.
-- No allocation, locks, I/O, or logging on the audio thread. Advance smoothing once
-  per sample, shared across channels, and preserve block-size independence.
-- `src/PluginEditor.*` and `src/LookAndFeel.*` preserve the slate/cyan/green design,
-  fixed design coordinates with resizing, typed values, double-click reset,
-  shift-drag adjustment, and contextual footer help. Use ASCII in UI literals.
-- `src/Standalone.cpp` provides hardware audio settings and mono/stereo routing.
-- Run engine and processor regression tests for DSP changes; build affected plugin
-  formats for wrapper changes. Render and inspect editor previews for UI changes.
-- JUCE is pinned in CMake; use JUCE_SOURCE_DIR for local checkouts without storing
-  machine-specific paths. Keep generated builds and binaries out of source control.
-- Preserve LICENSE.txt when reusing the DistInterleave/VarispeedDelay appearance.
+- Advance smoothing once per sample across channels. Keep results independent
+  of block size. Preserve the `DistMirrorState` root and IDs `inputGain`,
+  `threshold`, `mirrorStrength`, `outputGain`, `mix` and `mode`.
+- `src/Standalone.cpp` owns device settings and mono/stereo routing.
+
+## UI and interaction
+
+Keep the 780x330 design coordinates in `src/PluginEditor.cpp`. Scale the surface
+and painting together at a fixed aspect ratio. Reuse `src/LookAndFeel.*`,
+the 270-degree knobs and the 15 Hz status timer.
+
+- Use flat surfaces, thin dividers, cyan section headings, green values and active
+  states, and red signal warnings. Keep colours in the local palette and publish
+  control state from the editor. Use `uiFont` / `monoFont` with `withPointHeight`.
+- Click a value to type it, Shift-drag for fine adjustment and double-click to
+  restore the parameter default. Test that the displayed text round-trips with
+  its unit. Keep the requested value distinct from any effective DSP readout.
+- Give each control hover help in the single-line footer. Show the standing hint
+  when idle and technical details over `?`. Update live readouts on the message
+  thread and repaint only when the displayed state changes.
+
+## Build and verification
+
+CMake 3.22+ fetches pinned JUCE. To reuse a local checkout, pass
+`-DJUCE_SOURCE_DIR=/path/to/JUCE` at configure time. Keep local paths out of Git.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --config Release --parallel 6
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Extend the engine and processor tests for DSP or routing changes. Build affected
+formats for wrapper changes. On macOS `au_load_and_render` uses `tools/AUSmoke.cpp`
+without installing the AU and needs access to audio component services.
+For an explicit AU install, `./install-au.sh` defaults to user scope and runs `auval`.
+
+Check Single and Repeat with strength above unity, threshold extremes,
+stereo-to-mono averaging and a state saved before Mode was added.
+
+### Screenshots
+
+Build the optional `tools/Screenshot.cpp` target. Inspect the 2x PNGs for
+layout, disabled states and footer clipping. These commands use a single-config
+build and leave the checked-in previews untouched.
+
+```sh
+cmake --build build --config Release --target DistMirrorShot
+./build/DistMirrorShot build/stereo.png
+./build/DistMirrorShot build/mono.png mono
+./build/DistMirrorShot build/repeat.png repeat
+./build/DistMirrorShot build/help.png stereo 756 315
+```
+
+For the macOS standalone, open and close the window without starting hardware audio.
+
+```sh
+./build/DistMirror_Standalone_artefacts/Release/DistMirror.app/Contents/MacOS/DistMirror --smoke-test
+```
+
+## Development
+
+- Keep diffs focused. Use descriptive names and explain only non-obvious constraints.
+  Use short imperative commit subjects without a trailing period. Push only on request.
+- Prepare storage up front. Keep audio work bounded, with no allocation, locks,
+  file I/O, logging or UI calls in the callback. Publish snapshots or atomics to the UI.
+- Preserve host parameter IDs, version hints, defaults and state loading. Check old
+  sessions and normalised automation separately. Appending a choice preserves indices
+  but can move existing values on the host's 0-1 scale.
+- Use `juce::FontOptions` and ASCII string literals for JUCE text. Keep generated
+  builds and local dependencies out of Git.
+- Verify code in Release with zero warnings. For documentation alone, check commands,
+  paths and references.
+
+Update `README.md` when controls, routing, targets or build commands change.
+
+Preserve `LICENSE.txt` and the DistInterleave/VarispeedDelay attribution.
