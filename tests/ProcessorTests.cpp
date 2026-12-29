@@ -25,6 +25,52 @@ void layout(DistMirrorProcessor& p, int in, int out)
     buses.outputBuses.set(0, juce::AudioChannelSet::canonicalChannelSet(out));
     require(p.setBusesLayout(buses), "Mono/stereo layouts supported");
 }
+void checkMixRamp(int rate, int mode)
+{
+    DistMirrorProcessor p;
+    set(p, "mode", static_cast<float>(mode));
+    set(p, "inputGain", 4);
+    set(p, "threshold", 0);
+    set(p, "mix", 0);
+    p.prepareToPlay(rate, 1024);
+    juce::MidiBuffer midi;
+    const int ramp = rate / 100;
+    for (bool toWet : {true, false})
+    {
+        set(p, "mix", toWet ? 100.0f : 0.0f);
+        int start = 0;
+        // Put the last ramp sample alone between two host blocks.
+        for (int count : {1, 64, 127, 192, ramp - 385, 1, 11})
+        {
+            juce::AudioBuffer<float> block(2, count);
+            for (int i = 0; i < count; ++i)
+            {
+                block.setSample(0, i, 1.0f);
+                block.setSample(1, i, -0.125f);
+            }
+            p.processBlock(block, midi);
+            for (int i = 0; i < count; ++i)
+            {
+                const float progress = static_cast<float>(std::min(start + i + 1, ramp)) / static_cast<float>(ramp);
+                const float mix = toWet ? progress : 1 - progress;
+                const float wetLeft = mode == 0 ? -2.0f : 0.0f;
+                const float left = (1 - mix) + mix * wetLeft;
+                const float right = -0.125f * (1 - mix) - 0.5f * mix;
+                // Allow float accumulation during the ramp, but require exact endpoints.
+                const float tolerance = start + i + 1 < ramp ? 3.0e-5f : 0.0f;
+                if (!(std::abs(block.getSample(0, i) - left) <= tolerance
+                      && std::abs(block.getSample(1, i) - right) <= tolerance))
+                {
+                    std::cerr << "Mix ramp rate=" << rate << " mode=" << mode << " toWet=" << toWet
+                              << " block=" << start << "+" << count << " sample=" << start + i << '\n';
+                    std::exit(1);
+                }
+            }
+            start += count;
+        }
+    }
+}
+
 void checkSignal(int in, int out, float mix, float outputGain, int mode)
 {
     DistMirrorProcessor p;
@@ -92,6 +138,8 @@ std::vector<float> render(int blockSize, int in, int out, int mode)
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    for (int rate : {44100, 48000, 96000})
+        for (int mode : {0, 1}) checkMixRamp(rate, mode);
     for (int in : {1, 2})
         for (int out : {1, 2})
         {
